@@ -4,8 +4,8 @@ Two Tampermonkey userscripts for [theglobeandmail.com](https://www.theglobeandma
 
 | Script | Version | What it does |
 | --- | --- | --- |
-| [`globe-ungate.user.js`](globe-ungate.user.js) | 2.0.2 | Restores the full article body hidden by the Zephr content gate |
-| [`globe-dark.user.js`](globe-dark.user.js) | 1.0.0 | Dark theme for article pages, homepage, menus, search and popovers |
+| [`globe-ungate.user.js`](globe-ungate.user.js) | 2.1.0 | Restores the full article body hidden by the Zephr content gate |
+| [`globe-dark.user.js`](globe-dark.user.js) | 1.0.1 | Dark theme for article pages, homepage, menus, search and popovers |
 
 The two scripts are independent and work fine side by side. The dark theme also knows how to style the un-gate script's restored article and reader fallback.
 
@@ -23,8 +23,9 @@ Removes the paywall experience from article pages and restores the story.
 
 ### What it does
 
-- Removes the Zephr overlay, subscribe buttons and Ketch dialogs, and re-enables page scrolling.
+- Removes the Zephr overlay, subscribe buttons and Ketch dialogs, detaches Zephr's injected wheel/touch/keyboard scroll-lock listeners, and re-enables page scrolling.
 - Restores the complete article body that the site hides from non-subscribers.
+- Repairs immersive articles that keep their interactive embeds but lose the prose: the missing paragraphs and body photos are inserted back into the live article in reading order.
 - Keeps the restored article in place against the React runtime, which normally deletes it during hydration.
 - Falls back to a minimal reader overlay if the site layout refuses to show the article.
 
@@ -60,6 +61,7 @@ A dark theme built from targeted overrides rather than a blanket colour inversio
 
 - Paints the page dark at `document-start`, before any stylesheet parses, so there is no white flash.
 - Restyles the header, mega-menu, side menu, popovers, article body, bylines, toolbars, cards, search overlay (Queryly), newsletter blocks, related stories and footer.
+- Darkens the white header surface that immersive articles (e.g. The Globe's credit-card guide) put their headline on.
 - Leaves photos and artwork untouched, and keeps the red logo as-is.
 - Styles the un-gate script's restored article and reader fallback.
 

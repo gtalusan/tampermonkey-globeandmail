@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         The Globe and Mail — Dark Mode
 // @namespace    https://github.com/gtalusan/tampermonkey-globeandmail
-// @version      1.0.0
+// @version      1.0.1
 // @description  Dark theme for theglobeandmail.com — article pages, homepage, menus, search and popovers.
 // @author       george
 // @match        https://www.theglobeandmail.com/*
@@ -38,7 +38,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.0.0';
+  const VERSION = '1.0.1';
   const STYLE_ID = 'globe-dark-style';
   const HTML_CLASS = 'globe-dark';
 
@@ -382,6 +382,18 @@ html.globe-dark .tgam-popover__body a {
 /* ==========================================================================
    6. Article body
    ========================================================================== */
+/* Immersive articles render their custom header ("custom-header") on a white
+   TwoColumn wrapper. The theme's light headline and bylines would disappear
+   against that surface, so paint the wrapper dark and flip the block's ink. */
+html.globe-dark.pagesubtype-immersive [class*="TwoColumn__Wrapper"] {
+  background-color: var(--gd-bg) !important;
+}
+
+html.globe-dark.pagesubtype-immersive .custom-header,
+html.globe-dark.pagesubtype-immersive .custom-header *:not(time) {
+  color: var(--gd-text) !important;
+}
+
 html.globe-dark #globe-ungate-article,
 html.globe-dark #globe-ungate-article-reader,
 html.globe-dark article[data-sophi-feature="article body"],
@@ -644,6 +656,89 @@ html.globe-dark footer {
 
 html.globe-dark footer a {
   color: #cccccc !important;
+}
+
+/* ==========================================================================
+   12. Interactive guide (gi) widgets
+   ========================================================================== */
+/* The guide's own stylesheet hard-codes #191919 ink and white/light panels.
+   Flip the fonts it renders inside the article and darken the panels that
+   surface in the page flow (filter drawer, tooltips). Artwork is untouched. */
+html.globe-dark .gi-header,
+html.globe-dark .gi-rank,
+html.globe-dark .gi-rank a,
+html.globe-dark a.gi-item__link,
+html.globe-dark .gi-item__note-label,
+html.globe-dark .gi-rank__count,
+html.globe-dark .gi-rank__count a,
+html.globe-dark .gi-series__title,
+html.globe-dark .gi-series__title a,
+html.globe-dark .gi-series__links,
+html.globe-dark .gi-series__links a {
+  color: var(--gd-text) !important;
+}
+
+/* Active/hover accents in the guide stay red. */
+html.globe-dark .gi-item__note-label.active,
+html.globe-dark .gi-item__note-label:hover,
+html.globe-dark .gi-banner__nav-box li a:hover {
+  color: #ff6b70 !important;
+}
+
+html.globe-dark .gi-item__label span:nth-of-type(2)::before {
+  background-color: var(--gd-border) !important;
+}
+
+html.globe-dark .gi-item__notes,
+html.globe-dark .gi-item__notes-tabs {
+  border-color: var(--gd-border) !important;
+}
+
+html.globe-dark .gi-rank__search button,
+html.globe-dark .gi-rank__search button:hover {
+  color: var(--gd-text) !important;
+  border-color: var(--gd-border) !important;
+}
+
+/* Collapsible filter/nav drawer and its links. */
+html.globe-dark .gi-banner__nav-box {
+  background-color: var(--gd-bg) !important;
+  color: var(--gd-text) !important;
+}
+
+html.globe-dark .gi-banner__nav-box li {
+  border-color: var(--gd-border) !important;
+}
+
+html.globe-dark .gi-banner__nav-box li.highlight {
+  background-color: var(--gd-surface-2) !important;
+}
+
+html.globe-dark .gi-banner__nav-box li a,
+html.globe-dark .gi-banner__nav-box li a svg path {
+  color: var(--gd-text) !important;
+  fill: var(--gd-text) !important;
+}
+
+html.globe-dark .gi-banner__nav-box li a:hover,
+html.globe-dark .gi-banner__nav-box li a:hover svg path {
+  color: #ff6b70 !important;
+  fill: #ff6b70 !important;
+}
+
+/* Sticky header of the expanded ranking filters, and hover tooltips. */
+html.globe-dark .gi-form-column--nav {
+  background-color: var(--gd-bg) !important;
+}
+
+html.globe-dark .gi-tooltip {
+  background-color: var(--gd-surface-2) !important;
+  border-color: var(--gd-border) !important;
+  color: var(--gd-text) !important;
+}
+
+html.globe-dark .gi-tooltip-close svg path {
+  fill: var(--gd-text) !important;
 }
 `;
 

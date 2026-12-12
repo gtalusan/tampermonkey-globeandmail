@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         The Globe and Mail — Article Un-gate
 // @namespace    https://github.com/gtalusan/tampermonkey-globeandmail
-// @version      2.0.2
+// @version      2.1.0
 // @description  Restores the full article body hidden by The Globe and Mail's Zephr content gate and removes the paywall overlays/scripts.
 // @author       george
 // @match        https://www.theglobeandmail.com/*
@@ -35,7 +35,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '2.0.2';
+  const VERSION = '2.1.0';
   const ARTICLE_ID = 'globe-ungate-article';
   const STYLES_ID = 'globe-ungate-styles';
   const OVERRIDES_ID = 'globe-ungate-overrides';
@@ -51,8 +51,22 @@
   ].join(',');
   const MIN_ARTICLE_TEXT = 1500;
   const TICK_MS = 800;
+  const SANITIZE_SELECTOR = [
+    'script',
+    'iframe',
+    '[id*="gpt"]',
+    '[class*="advert"]',
+    '[data-ad]',
+    '[class*="ad-slot"]',
+    '[id^="zephr"]',
+    '[class^="zephr"]',
+  ].join(',');
 
   let capturedHTML = null;
+  let capturedFullArticle = null;
+  // First/middle/last prose paragraphs of the captured story, used to tell a
+  // full live article from a gated one whose embeds keep the text count high.
+  let capturedProseFingerprints = [];
   let capturedParagraphs = 0;
   let capturedTextLen = 0;
   let capturedCSS = '';
@@ -84,6 +98,34 @@
   function removeGateUI() {
     try {
       document.querySelectorAll(GATE_SELECTOR).forEach((el) => el.remove());
+    } catch (e) { /* ignore */ }
+  }
+
+  // Besides its overlay DOM, the Zephr gate injects a script that defines
+  // `disableScroll()` and calls it: non-passive wheel/touchmove/keydown
+  // listeners on `window` that cancel scrolling. Removing the overlay nodes
+  // does not remove those listeners, so the article is readable but the mouse
+  // wheel, trackpad and keyboard still cannot move the page. The injected
+  // script exposes its cancel functions as `window.preventDefault` and
+  // `window.preventScrollKeys`; passing the same function objects to
+  // removeEventListener detaches the lock.
+  function restoreScrolling() {
+    try {
+      const cancelPointer = window.preventDefault;
+      const cancelKeys = window.preventScrollKeys;
+      if (
+        typeof cancelPointer === 'function' &&
+        String(cancelPointer).includes('preventDefault')
+      ) {
+        window.removeEventListener('wheel', cancelPointer, { passive: false });
+        window.removeEventListener('touchmove', cancelPointer, { passive: false });
+      }
+      if (
+        typeof cancelKeys === 'function' &&
+        String(cancelKeys).includes('preventScrollKeys')
+      ) {
+        window.removeEventListener('keydown', cancelKeys);
+      }
     } catch (e) { /* ignore */ }
   }
 
@@ -141,25 +183,137 @@
     capturedParagraphs = paragraphs;
     capturedTextLen = textLen;
     capturedHTML = src.outerHTML;
+    capturedFullArticle = null;
+    capturedProseFingerprints = proseFingerprints(src);
     const prev = src.previousElementSibling;
     if (prev && prev.id) insertAfterId = prev.id;
     log('captured SSR article:', paragraphs, 'paragraphs,', capturedHTML.length, 'chars');
   }
 
-  function buildArticle() {
-    if (articleEl) return articleEl;
+  function getCapturedArticle() {
+    if (capturedFullArticle) return capturedFullArticle;
     if (!capturedHTML) return null;
     const tpl = document.createElement('template');
     tpl.innerHTML = capturedHTML;
-    const src = tpl.content.querySelector('article');
+    capturedFullArticle = tpl.content.querySelector('article');
+    return capturedFullArticle;
+  }
+
+  function buildArticle() {
+    if (articleEl) return articleEl;
+    const src = getCapturedArticle();
     if (!src) return null;
-    src.removeAttribute('id');
-    src.id = ARTICLE_ID;
-    src.querySelectorAll(
-      'script, iframe, [id*="gpt"], [class*="advert"], [data-ad], [class*="ad-slot"], [id^="zephr"], [class^="zephr"]'
-    ).forEach((n) => n.remove());
-    articleEl = src;
+    const clone = src.cloneNode(true);
+    clone.removeAttribute('id');
+    clone.id = ARTICLE_ID;
+    clone.querySelectorAll(SANITIZE_SELECTOR).forEach((n) => n.remove());
+    articleEl = clone;
     return articleEl;
+  }
+
+  function normalizedText(node) {
+    return (node.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+
+  // Three long prose paragraphs from the captured article. If a live article
+  // does not contain them, the prose was gated away even if the interactive
+  // embeds left the article looking substantial.
+  function proseFingerprints(article) {
+    let nodes = [...article.querySelectorAll('p.c-article-body__text')];
+    if (!nodes.length) nodes = [...article.querySelectorAll('p')];
+    const paragraphs = nodes
+      .map((el) => normalizedText(el))
+      .filter((text) => text.length > 40);
+    if (!paragraphs.length) return [];
+    const picks = new Set([
+      paragraphs[0],
+      paragraphs[Math.floor(paragraphs.length / 2)],
+      paragraphs[paragraphs.length - 1],
+    ]);
+    return [...picks];
+  }
+
+  // Immersive article pages ("pagesubtype-immersive") hydrate differently
+  // from regular stories: the runtime keeps the interactive embeds and
+  // section headings but drops every prose paragraph and body photo from the
+  // server-rendered article. Replacing the live article would also throw away
+  // the working interactive widgets, so instead insert the missing children
+  // back where the server had them, leaving the hydrated blocks untouched.
+  // Content checks make this idempotent across the 800 ms ticks.
+  function mergeCapturedContent(live) {
+    const full = getCapturedArticle();
+    if (!full) return 0;
+
+    const liveChildrenById = new Map();
+    for (const child of live.children) {
+      if (child.id) liveChildrenById.set(child.id, child);
+    }
+    const liveParagraphs = new Set(
+      [...live.querySelectorAll('p')].map((p) => normalizedText(p)).filter(Boolean)
+    );
+    const liveImages = new Set(
+      [...live.querySelectorAll('img')].map((img) => img.src).filter(Boolean)
+    );
+    const liveFigures = new Set(
+      [...live.querySelectorAll('figure')].map((f) => normalizedText(f)).filter(Boolean)
+    );
+    const liveOtherText = new Set();
+    live.querySelectorAll('h1, h2, h3, h4, h5, h6, blockquote, figcaption, li')
+      .forEach((n) => {
+        const t = normalizedText(n);
+        if (t) liveOtherText.add(t);
+      });
+
+    // Hydration bookkeeping wrappers are empty and never rendered.
+    const captured = [...full.children].filter(
+      (el) => !(el.id && el.id.indexOf('fusion-static-') === 0)
+    );
+
+    let inserted = 0;
+    for (let i = 0; i < captured.length; i += 1) {
+      const source = captured[i];
+
+      // Blocks the hydrator kept are already live; never clone them twice.
+      if (source.id && liveChildrenById.has(source.id)) continue;
+
+      const text = normalizedText(source);
+      if (source.tagName === 'P') {
+        if (!text || liveParagraphs.has(text)) continue;
+      } else if (source.tagName === 'FIGURE') {
+        const img = source.querySelector('img');
+        if (img && img.src && liveImages.has(img.src)) continue;
+        if (!img && text && liveFigures.has(text)) continue;
+      } else if (!source.id) {
+        if (!text) continue;
+        if (liveOtherText.has(text)) continue;
+      }
+
+      // Put the clone immediately before the next captured sibling that the
+      // hydrator did keep, so prose and photos land in reading order.
+      let anchor = null;
+      for (let j = i + 1; j < captured.length; j += 1) {
+        const next = captured[j];
+        if (next.id && liveChildrenById.has(next.id)) {
+          anchor = liveChildrenById.get(next.id);
+          break;
+        }
+      }
+
+      const clone = source.cloneNode(true);
+      clone.querySelectorAll(SANITIZE_SELECTOR).forEach((n) => n.remove());
+      live.insertBefore(clone, anchor);
+      inserted += 1;
+
+      if (text) liveOtherText.add(text);
+      if (source.tagName === 'P' && text) {
+        liveParagraphs.add(text);
+      } else if (source.tagName === 'FIGURE') {
+        const img = source.querySelector('img');
+        if (img && img.src) liveImages.add(img.src);
+      }
+    }
+    if (inserted) log('restored missing article content:', inserted, 'nodes');
+    return inserted;
   }
 
   async function fetchServerDoc() {
@@ -190,6 +344,8 @@
           capturedParagraphs = src.querySelectorAll('p').length;
           capturedTextLen = src.textContent.trim().length;
           capturedHTML = src.outerHTML;
+          capturedFullArticle = null;
+          capturedProseFingerprints = proseFingerprints(src);
           const prev = src.previousElementSibling;
           if (prev && prev.id) insertAfterId = prev.id;
           log('fetched server article:', capturedParagraphs, 'paragraphs');
@@ -233,10 +389,18 @@
       if (a.id === ARTICLE_ID) continue;
       const textLen = a.textContent.trim().length;
       if (textLen < MIN_ARTICLE_TEXT) continue;
-      const pCount = a.querySelectorAll('p').length;
-      // If we know the full article's paragraph count, a shorter live article
-      // is a teaser and should still be replaced.
-      if (capturedParagraphs > 10 && pCount > 0 && pCount < capturedParagraphs - 2) continue;
+      // A gated immersive article can still hold 10k+ characters of text
+      // from its interactive embeds while every prose paragraph is gone, so
+      // check the story's own prose rather than a raw text/paragraph count.
+      if (capturedProseFingerprints.length) {
+        const text = normalizedText(a);
+        if (!capturedProseFingerprints.every((t) => text.indexOf(t) !== -1)) {
+          continue;
+        }
+      } else {
+        const pCount = a.querySelectorAll('p').length;
+        if (capturedParagraphs > 10 && pCount < capturedParagraphs - 2) continue;
+      }
 
       // Before hydration finishes, trust the server-rendered gate article even
       // if layout has not happened yet. After that it must actually be visible.
@@ -288,9 +452,19 @@
   }
 
   function insertArticle() {
+    if (document.getElementById(ARTICLE_ID)) return true;
+
+    // A live article that survived hydration with its interactive embeds
+    // (or a teaser) but lost its prose should be repaired in place rather
+    // than replaced, so the site's working widgets are preserved.
+    const live = document.querySelector('article#content-gate');
+    if (live && isVisible(live) && normalizedText(live).length >= MIN_ARTICLE_TEXT) {
+      mergeCapturedContent(live);
+      return true;
+    }
+
     const art = buildArticle();
     if (!art) return false;
-    if (document.getElementById(ARTICLE_ID)) return true;
     const parents = candidateParents();
     for (const parent of parents) {
       if (!isVisible(parent)) continue;
@@ -407,6 +581,7 @@
     captureCSS();
     captureArticle();
     removeGateUI();
+    restoreScrolling();
 
     if (liveArticleFull()) {
       hiddenTicks = 0;
@@ -472,6 +647,7 @@
           captureCSS();
           captureArticle();
           removeGateUI();
+          restoreScrolling();
         }, 200);
       });
       observer.observe(document, { childList: true, subtree: true });
@@ -490,6 +666,7 @@
       storyPage: isStoryPage(),
       captured: !!capturedHTML,
       capturedParagraphs,
+      proseFingerprints: capturedProseFingerprints.length,
       insertAfterId,
       cssLen: capturedCSS.length,
       injected: !!document.getElementById(ARTICLE_ID),
